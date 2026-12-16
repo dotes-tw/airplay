@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <title>教室大螢幕接收端</title>
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <style>
+    body { margin: 0; background: #111; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: sans-serif; }
+    #qrcode { background: #fff; padding: 20px; border-radius: 12px; }
+    video { width: 100vw; height: 100vh; object-fit: contain; display: none; }
+  </style>
+</head>
+<body>
+
+  <div id="setup-area" style="text-align: center;">
+    <h2>請用 iPad 相機掃描下方 QR Code 開始投影</h2>
+    <div id="qrcode"></div>
+    <p id="status">正在產生連線代碼...</p>
+  </div>
+
+  <video id="remote-video" autoplay playsinline></video>
+
+  <script>
+    const peer = new Peer(); // 自動向 PeerJS 取得唯一 ID
+    const videoEl = document.getElementById('remote-video');
+    const setupArea = document.getElementById('setup-area');
+
+    peer.on('open', (id) => {
+      document.getElementById('status').innerText = `等待連線中 (ID: ${id})`;
+      // 產生給 iPad 掃描的網址（需替換為你的實際網域）
+      const senderUrl = `${window.location.origin}/sender.html?target=${id}`;
+      new QRCode(document.getElementById('qrcode'), {
+        text: senderUrl,
+        width: 256,
+        height: 256
+      });
+    });
+
+    // 監聽來自 iPad 的視訊呼叫
+    peer.on('call', (call) => {
+      call.answer(); // 接受連線，不回傳視訊
+      call.on('stream', (remoteStream) => {
+        // 隱藏 QR Code，全螢幕播放 iPad 畫面
+        setupArea.style.display = 'none';
+        videoEl.style.display = 'block';
+        videoEl.srcObject = remoteStream;
+      });
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iPad 投影發送端</title>
+  <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+  <style>
+    body { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; font-family: sans-serif; background: #f4f4f9; }
+    button { padding: 20px 40px; font-size: 20px; border: none; border-radius: 12px; background: #007aff; color: white; cursor: pointer; }
+    button:disabled { background: #ccc; }
+  </style>
+</head>
+<body>
+
+  <button id="share-btn">點擊開始投影螢幕</button>
+  <p id="msg">準備就緒</p>
+
+  <script>
+    // 從網址取得電腦端的 ID
+    const urlParams = new URLSearchParams(window.location.search);
+    const targetId = urlParams.get('target');
+    const peer = new Peer();
+    const shareBtn = document.getElementById('share-btn');
+    const msg = document.getElementById('msg');
+
+    if (!targetId) {
+      msg.innerText = "錯誤：找不到大螢幕 ID，請重新掃描 QR Code。";
+      shareBtn.disabled = true;
+    }
+
+    shareBtn.addEventListener('click', async () => {
+      try {
+        // 呼叫 iPadOS 系統螢幕分享 (必須由使用者點擊觸發)
+        const stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: { ideal: 30, max: 60 } },
+          audio: true
+        });
+
+        msg.innerText = "正在連線至大螢幕...";
+        // 將螢幕畫面串流呼叫給電腦端
+        const call = peer.call(targetId, stream);
+
+        call.on('close', () => {
+          msg.innerText = "投影已結束";
+        });
+
+        // 監聽使用者從 iPad 系統控制中心停止分享
+        stream.getVideoTracks()[0].onended = () => {
+          call.close();
+          msg.innerText = "已停止螢幕分享";
+        };
+
+      } catch (err) {
+        msg.innerText = "無法取得螢幕畫面：" + err.message;
+      }
+    });
+  </script>
+</body>
+</html>
