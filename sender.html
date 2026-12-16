@@ -17,7 +17,6 @@
       padding: 24px;
     }
 
-    /* 頂部連線狀態列 */
     .header {
       display: flex;
       justify-content: space-between;
@@ -31,7 +30,6 @@
     .room-info { font-size: 14px; font-weight: 600; color: #475569; }
     .conn-status { font-size: 13px; font-weight: 600; color: #0284c7; }
 
-    /* 滿版大按鈕區 */
     #action-area {
       flex: 1;
       display: flex;
@@ -55,7 +53,6 @@
       cursor: not-allowed;
     }
 
-    /* 投影中的狀態樣式 */
     #action-area.casting {
       background: linear-gradient(135deg, #059669 0%, #047857 100%);
       box-shadow: 0 20px 25px -5px rgba(5, 150, 105, 0.3);
@@ -80,7 +77,6 @@
     <span class="conn-status" id="server-status">連線準備中</span>
   </div>
 
-  <!-- 滿版觸控按鈕 -->
   <button id="action-area" disabled>
     <div class="icon" id="btn-icon">⏳</div>
     <div class="main-title" id="btn-title">正在連接伺服器</div>
@@ -114,7 +110,6 @@
       targetLabel.innerText = `教室螢幕 #${targetId.slice(0, 6)}`;
     }
 
-    // 背景自動連上信令伺服器
     const peer = new Peer({
       config: {
         iceServers: [
@@ -139,7 +134,6 @@
       actionBtn.disabled = true;
     });
 
-    // 點擊滿版按鈕觸發螢幕分享或停止投影
     actionBtn.addEventListener('click', async () => {
       if (isCasting) {
         stopCasting();
@@ -147,24 +141,24 @@
       }
 
       try {
-        // 呼叫 iPadOS 系統螢幕錄影 API（必須由使用者真實點擊觸發）
+        // 限制最大 1080p / 30fps 並關閉音訊軌道，確保 iPadOS Safari 硬體編碼相容性
         localStream = await navigator.mediaDevices.getDisplayMedia({
           video: {
-            frameRate: { ideal: 30, max: 60 }
+            width: { ideal: 1920, max: 1920 },
+            height: { ideal: 1080, max: 1080 },
+            frameRate: { ideal: 30, max: 30 }
           },
-          audio: true
+          audio: false
         });
 
         btnIcon.innerText = '📡';
         btnTitle.innerText = '正在傳送畫面...';
         btnDesc.innerText = '正在與大螢幕建立影像通道';
 
-        // 呼叫電腦端並傳送螢幕串流
         currentCall = peer.call(targetId, localStream);
         isCasting = true;
         setCastingUI();
 
-        // 監聽 iPad 系統頂部紅色狀態列「停止廣播」事件
         localStream.getVideoTracks()[0].onended = () => {
           stopCasting();
         };
@@ -174,7 +168,6 @@
         });
 
       } catch (err) {
-        // 使用者取消了系統彈窗，恢復待機狀態
         setReadyUI();
       }
     });
