@@ -125,7 +125,8 @@
 
   <!-- 畫面播放區 -->
   <div id="video-container">
-    <video id="remote-video" autoplay playsinline></video>
+    <!-- 加上 muted 避免瀏覽器自動播放政策阻擋導致黑畫面 -->
+    <video id="remote-video" autoplay playsinline muted></video>
   </div>
 
   <script>
@@ -134,7 +135,6 @@
     const remoteVideo = document.getElementById('remote-video');
     const statusText = document.getElementById('status-text');
 
-    // 初始化 Peer（使用公開 STUN 伺服器進行跨網路穿透）
     const peer = new Peer({
       config: {
         iceServers: [
@@ -164,19 +164,21 @@
       });
     });
 
-    // 接收來自 iPad 的畫面串流
     peer.on('call', (call) => {
       statusText.innerText = '正在建立畫面串流...';
-      call.answer(); // 單向接收畫面
+      call.answer();
 
       call.on('stream', (remoteStream) => {
         setupCard.style.display = 'none';
         videoContainer.style.display = 'block';
         remoteVideo.srcObject = remoteStream;
-        remoteVideo.play().catch(e => console.log('自動播放需互動:', e));
+        
+        // 確保視訊載入元資料後強制播放
+        remoteVideo.onloadedmetadata = () => {
+          remoteVideo.play().catch(e => console.error('播放失敗:', e));
+        };
       });
 
-      // 當 iPad 端停止分享或關閉網頁時，恢復 QR Code 畫面
       call.on('close', resetScreen);
       call.on('error', resetScreen);
     });
