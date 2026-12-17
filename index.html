@@ -4,8 +4,9 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>教室無線投影大螢幕</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <!-- 改用穩定度更高的 jsDelivr CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -39,6 +40,8 @@
       border-radius: 16px;
       display: inline-block;
       margin-bottom: 24px;
+      min-width: 280px;
+      min-height: 280px;
     }
     
     .status-badge {
@@ -60,178 +63,4 @@
     }
 
     /* 投影視訊畫面 */
-    #video-container {
-      display: none;
-      width: 100vw;
-      height: 100vh;
-      background: #000;
-      position: relative;
-      overflow: hidden;
-    }
-    video {
-      position: absolute;
-      top: 50%;
-      left: 50%;
-      width: 100vw;
-      height: 100vh;
-      transform: translate(-50%, -50%);
-      object-fit: contain;
-      transition: transform 0.25s ease, width 0.25s ease, height 0.25s ease;
-    }
-
-    /* 懸浮控制列 */
-    .controls {
-      position: fixed;
-      top: 20px;
-      right: 20px;
-      z-index: 100;
-      display: flex;
-      gap: 10px;
-      opacity: 0.3;
-      transition: opacity 0.3s;
-    }
-    .controls:hover { opacity: 1; }
-    .btn {
-      background: rgba(30, 41, 59, 0.85);
-      color: #fff;
-      border: 1px solid #475569;
-      padding: 10px 18px;
-      border-radius: 10px;
-      cursor: pointer;
-      font-size: 14px;
-      backdrop-filter: blur(8px);
-    }
-    .btn:hover { background: #334155; }
-
-    @keyframes pulse {
-      0%, 100% { opacity: 1; }
-      50% { opacity: 0.3; }
-    }
-  </style>
-</head>
-<body>
-
-  <div class="controls">
-    <button class="btn" onclick="rotateVideo()">↻ 旋轉 90°</button>
-    <button class="btn" onclick="toggleFullScreen()">⛶ 切換全螢幕</button>
-  </div>
-
-  <!-- 掃碼待機區 -->
-  <div id="setup-card">
-    <h1>iPad 無線投影</h1>
-    <p class="subtitle">打開 iPad 相機掃描下方條碼即可連線</p>
-    <div id="qrcode-wrapper">
-      <div id="qrcode"></div>
-    </div>
-    <br>
-    <div class="status-badge">
-      <span class="dot"></span>
-      <span id="status-text">正在初始化連線伺服器...</span>
-    </div>
-  </div>
-
-  <!-- 畫面播放區 -->
-  <div id="video-container">
-    <video id="remote-video" autoplay playsinline muted></video>
-  </div>
-
-  <script>
-    const setupCard = document.getElementById('setup-card');
-    const videoContainer = document.getElementById('video-container');
-    const remoteVideo = document.getElementById('remote-video');
-    const statusText = document.getElementById('status-text');
-
-    let currentRotation = 0;
-
-    const peer = new Peer({
-      config: {
-        iceServers: [
-          { urls: 'stun:stun.l.google.com:19302' },
-          { urls: 'stun:stun1.l.google.com:19302' }
-        ]
-      }
-    });
-
-    peer.on('open', (id) => {
-      statusText.innerText = `等待掃描連線 (代碼: ${id.slice(0, 6)})`;
-      
-      // 精準組合 /airplay/sender.html 路徑
-      const basePath = window.location.pathname.endsWith('/') 
-        ? window.location.pathname 
-        : window.location.pathname.replace(/\/[^\/]*$/, '/');
-      const senderUrl = `${window.location.origin}${basePath}sender.html?target=${id}`;
-
-      document.getElementById('qrcode').innerHTML = '';
-      new QRCode(document.getElementById('qrcode'), {
-        text: senderUrl,
-        width: 240,
-        height: 240,
-        colorDark: "#0f172a",
-        colorLight: "#ffffff",
-        correctLevel: QRCode.CorrectLevel.M
-      });
-    });
-
-    peer.on('call', (call) => {
-      statusText.innerText = '正在建立畫面串流...';
-      call.answer();
-
-      call.on('stream', (remoteStream) => {
-        setupCard.style.display = 'none';
-        videoContainer.style.display = 'block';
-        remoteVideo.srcObject = remoteStream;
-        
-        remoteVideo.onloadedmetadata = () => {
-          remoteVideo.play().catch(e => console.error('播放失敗:', e));
-          applyVideoTransform();
-        };
-      });
-
-      call.on('close', resetScreen);
-      call.on('error', resetScreen);
-    });
-
-    peer.on('error', (err) => {
-      statusText.innerText = `連線異常 (${err.type})，請重新整理`;
-    });
-
-    function resetScreen() {
-      remoteVideo.srcObject = null;
-      videoContainer.style.display = 'none';
-      setupCard.style.display = 'block';
-      currentRotation = 0;
-      applyVideoTransform();
-      statusText.innerText = '投影已結束，可重新掃碼連線';
-    }
-
-    function toggleFullScreen() {
-      if (!document.fullscreenElement) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      } else {
-        document.exitFullscreen();
-      }
-    }
-
-    function rotateVideo() {
-      currentRotation = (currentRotation + 90) % 360;
-      applyVideoTransform();
-    }
-
-    function applyVideoTransform() {
-      if (currentRotation === 90 || currentRotation === 270) {
-        // 旋轉 90° 或 270° 時，交換寬高讓橫式畫面滿版撐滿大螢幕
-        remoteVideo.style.width = '100vh';
-        remoteVideo.style.height = '100vw';
-        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
-      } else {
-        // 0° 或 180° 維持正常寬高
-        remoteVideo.style.width = '100vw';
-        remoteVideo.style.height = '100vh';
-        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
-      }
-    }
-
-    window.addEventListener('resize', applyVideoTransform);
-  </script>
-</body>
-</html>
+    #
