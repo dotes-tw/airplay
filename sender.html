@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>iPad 投影控制器</title>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <title>無線投影控制器</title>
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
     body {
       background: #f1f5f9;
       color: #0f172a;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      height: 100vh;
+      height: 100dvh;
       display: flex;
       flex-direction: column;
-      padding: 24px;
+      padding: 20px;
     }
 
     .header {
@@ -25,7 +25,7 @@
       background: #ffffff;
       border-radius: 16px;
       box-shadow: 0 2px 8px rgba(0,0,0,0.04);
-      margin-bottom: 24px;
+      margin-bottom: 18px;
     }
     .room-info { font-size: 14px; font-weight: 600; color: #475569; }
     .conn-status { font-size: 13px; font-weight: 600; color: #0284c7; }
@@ -43,7 +43,7 @@
       cursor: pointer;
       box-shadow: 0 20px 25px -5px rgba(37, 99, 235, 0.3);
       transition: transform 0.15s, opacity 0.2s;
-      padding: 32px;
+      padding: 28px;
       text-align: center;
     }
     #action-area:active { transform: scale(0.98); }
@@ -58,15 +58,15 @@
       box-shadow: 0 20px 25px -5px rgba(5, 150, 105, 0.3);
     }
 
-    .icon { font-size: 64px; margin-bottom: 20px; }
-    .main-title { font-size: 28px; font-weight: 700; margin-bottom: 12px; }
-    .sub-desc { font-size: 16px; opacity: 0.9; line-height: 1.5; max-width: 300px; }
+    .icon { font-size: 56px; margin-bottom: 16px; }
+    .main-title { font-size: 26px; font-weight: 700; margin-bottom: 10px; }
+    .sub-desc { font-size: 15px; opacity: 0.92; line-height: 1.5; max-width: 320px; }
 
     .footer-tip {
       text-align: center;
       font-size: 13px;
       color: #64748b;
-      margin-top: 20px;
+      margin-top: 16px;
     }
   </style>
 </head>
@@ -83,7 +83,7 @@
     <div class="sub-desc" id="btn-desc">請稍候，正在與教室大螢幕建立通道</div>
   </button>
 
-  <p class="footer-tip">提示：點擊後請在系統彈窗中選擇「開始廣播」</p>
+  <p class="footer-tip">提示：點擊後請在系統彈窗中確認開始分享／廣播螢幕</p>
 
   <script>
     const urlParams = new URLSearchParams(window.location.search);
@@ -97,15 +97,18 @@
     const btnDesc = document.getElementById('btn-desc');
 
     let currentCall = null;
+    let dataConn = null;
     let localStream = null;
     let isCasting = false;
+    let wakeLock = null;
+    let orientTimer = null;
 
     if (!targetId) {
       targetLabel.innerText = '未偵測到螢幕代碼';
       serverStatus.innerText = '錯誤';
       btnIcon.innerText = '⚠️';
       btnTitle.innerText = '請重新掃描 QR Code';
-      btnDesc.innerText = '網址缺少大螢幕識別碼，請用 iPad 相機重新掃描電腦畫面';
+      btnDesc.innerText = '網址缺少大螢幕識別碼，請用相機重新掃描電腦畫面';
     } else {
       targetLabel.innerText = `教室螢幕 #${targetId.slice(0, 6)}`;
     }
@@ -124,14 +127,69 @@
       serverStatus.innerText = '● 已就緒';
       actionBtn.disabled = false;
       setReadyUI();
+      ensureDataConnection();
     });
 
-    peer.on('error', (err) => {
+    peer.on('error', () => {
       serverStatus.innerText = '連線中斷';
       btnIcon.innerText = '❌';
       btnTitle.innerText = '連線發生錯誤';
       btnDesc.innerText = '請確認網路連線後重新整理頁面';
       actionBtn.disabled = true;
+    });
+
+    function ensureDataConnection() {
+      if (!targetId) return;
+      if (dataConn && dataConn.open) return;
+
+      dataConn = peer.connect(targetId, { reliable: true });
+      dataConn.on('open', () => {
+        sendOrientation();
+      });
+      dataConn.on('data', (msg) => {
+        if (msg && msg.type === 'ping') {
+          sendOrientation();
+        }
+      });
+    }
+
+    function getOrientationPayload() {
+      let angle = 0;
+      if (typeof window.orientation === 'number') {
+        angle = (window.orientation + 360) % 360;
+      } else if (screen.orientation && typeof screen.orientation.angle === 'number') {
+        angle = (screen.orientation.angle + 360) % 360;
+      }
+
+      let isLandscape = false;
+      if (screen.orientation && screen.orientation.type) {
+        isLandscape = screen.orientation.type.startsWith('landscape');
+      } else if (typeof window.orientation === 'number') {
+        isLandscape = Math.abs(window.orientation) === 90;
+      } else {
+        isLandscape = window.innerWidth > window.innerHeight;
+      }
+
+      return { type: 'orientation', angle, isLandscape };
+    }
+
+    function sendOrientation() {
+      if (dataConn && dataConn.open) {
+        dataConn.send(getOrientationPayload());
+      }
+    }
+
+    // 監聽裝置直式 / 橫式翻轉事件
+    window.addEventListener('orientationchange', () => {
+      sendOrientation();
+      setTimeout(sendOrientation, 150);
+    });
+    window.addEventListener('resize', sendOrientation);
+    if (screen.orientation && screen.orientation.addEventListener) {
+      screen.orientation.addEventListener('change', sendOrientation);
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) sendOrientation();
     });
 
     actionBtn.addEventListener('click', async () => {
@@ -141,13 +199,16 @@
       }
 
       try {
-        // 解除 width / height 鎖定，讓裝置直式、橫式自由切換
+        // 必須放在點擊事件第一行以符合 Safari 安全手勢規範
         localStream = await navigator.mediaDevices.getDisplayMedia({
           video: {
-            frameRate: { ideal: 30, max: 30 }
+            frameRate: { ideal: 30, max: 60 }
           },
           audio: false
         });
+
+        ensureDataConnection();
+        sendOrientation();
 
         btnIcon.innerText = '📡';
         btnTitle.innerText = '正在傳送畫面...';
@@ -156,6 +217,15 @@
         currentCall = peer.call(targetId, localStream);
         isCasting = true;
         setCastingUI();
+
+        // 持續同步螢幕旋轉狀態
+        clearInterval(orientTimer);
+        orientTimer = setInterval(sendOrientation, 500);
+
+        // 保持螢幕常亮避免自動鎖屏中斷投影
+        if (navigator.wakeLock) {
+          navigator.wakeLock.request('screen').then(wl => { wakeLock = wl; }).catch(() => {});
+        }
 
         localStream.getVideoTracks()[0].onended = () => {
           stopCasting();
@@ -171,6 +241,15 @@
     });
 
     function stopCasting() {
+      clearInterval(orientTimer);
+
+      if (dataConn && dataConn.open) {
+        try { dataConn.send({ type: 'stop' }); } catch (e) {}
+      }
+      if (wakeLock) {
+        wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
       if (localStream) {
         localStream.getTracks().forEach(track => track.stop());
         localStream = null;
@@ -194,7 +273,7 @@
       actionBtn.classList.add('casting');
       btnIcon.innerText = '🟢';
       btnTitle.innerText = '正在投影至大螢幕';
-      btnDesc.innerText = '現在可以切換至簡報或筆記 App 進行教學（點此可結束投影）';
+      btnDesc.innerText = '直橫翻轉將自動滿版同步（點此可立即結束投影）';
     }
   </script>
 </body>
