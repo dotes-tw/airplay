@@ -4,16 +4,16 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>教室無線投影大螢幕</title>
-  <!-- 改用穩定度更高的 jsDelivr CDN -->
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    html, body {
+      width: 100%;
+      height: 100%;
       background: #0f172a;
       color: #f8fafc;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      height: 100vh;
       overflow: hidden;
       display: flex;
       align-items: center;
@@ -30,10 +30,11 @@
       border: 1px solid #334155;
       max-width: 480px;
       width: 90%;
+      z-index: 10;
     }
     h1 { font-size: 26px; margin-bottom: 12px; font-weight: 700; }
     .subtitle { color: #94a3b8; font-size: 16px; margin-bottom: 32px; }
-    
+
     #qrcode-wrapper {
       background: #ffffff;
       padding: 20px;
@@ -43,7 +44,7 @@
       min-width: 280px;
       min-height: 280px;
     }
-    
+
     .status-badge {
       display: inline-flex;
       align-items: center;
@@ -62,24 +63,23 @@
       animation: pulse 1.5s infinite;
     }
 
-    /* 投影視訊畫面 */
+    /* 投影視訊畫面（固定貼齊瀏覽器可視範圍，縮放視窗時自動跟隨） */
     #video-container {
       display: none;
-      width: 100vw;
-      height: 100vh;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       background: #000;
-      position: relative;
       overflow: hidden;
     }
     video {
       position: absolute;
       top: 50%;
       left: 50%;
-      width: 100vw;
-      height: 100vh;
       transform: translate(-50%, -50%);
       object-fit: contain;
-      transition: transform 0.25s ease, width 0.25s ease, height 0.25s ease;
+      will-change: transform, width, height;
     }
 
     /* 懸浮控制列 */
@@ -90,19 +90,20 @@
       z-index: 100;
       display: flex;
       gap: 10px;
-      opacity: 0.3;
-      transition: opacity 0.3s;
+      opacity: 0.28;
+      transition: opacity 0.25s;
     }
     .controls:hover { opacity: 1; }
     .btn {
-      background: rgba(30, 41, 59, 0.85);
+      background: rgba(30, 41, 59, 0.88);
       color: #fff;
       border: 1px solid #475569;
-      padding: 10px 18px;
+      padding: 10px 16px;
       border-radius: 10px;
       cursor: pointer;
       font-size: 14px;
       backdrop-filter: blur(8px);
+      user-select: none;
     }
     .btn:hover { background: #334155; }
 
@@ -115,14 +116,15 @@
 <body>
 
   <div class="controls">
-    <button class="btn" onclick="rotateVideo()">↻ 旋轉 90°</button>
-    <button class="btn" onclick="toggleFullScreen()">⛶ 切換全螢幕</button>
+    <button class="btn" id="fit-btn" onclick="toggleFillMode()" title="快捷鍵 M">⤢ 比例：等比</button>
+    <button class="btn" onclick="rotateVideoManual()" title="快捷鍵 R">↻ 旋轉 90°</button>
+    <button class="btn" onclick="toggleFullScreen()" title="快捷鍵 F 或雙擊畫面">⛶ 切換全螢幕</button>
   </div>
 
   <!-- 掃碼待機區 -->
   <div id="setup-card">
-    <h1>iPad 無線投影</h1>
-    <p class="subtitle">打開 iPad 相機掃描下方條碼即可連線</p>
+    <h1>iPad / 手機無線投影</h1>
+    <p class="subtitle">打開相機掃描下方條碼即可連線</p>
     <div id="qrcode-wrapper">
       <div id="qrcode"></div>
     </div>
@@ -134,7 +136,7 @@
   </div>
 
   <!-- 畫面播放區 -->
-  <div id="video-container">
+  <div id="video-container" ondblclick="toggleFullScreen()">
     <video id="remote-video" autoplay playsinline muted></video>
   </div>
 
@@ -143,10 +145,28 @@
     const videoContainer = document.getElementById('video-container');
     const remoteVideo = document.getElementById('remote-video');
     const statusText = document.getElementById('status-text');
+    const fitBtn = document.getElementById('fit-btn');
 
-    let currentRotation = 0;
+    // 旋轉與版面狀態
+    let autoRotation = 0;
+    let manualRotation = 0;
+    let fillMode = 'contain'; // 'contain' 等比完整顯示 | 'cover' 鋪滿無黑邊
+    let letterboxZoomMode = 'none'; // 處理部分 Android 直橫切換時內嵌黑邊
+    let senderOrientation = null; // { angle, isLandscape }
+    let lastStreamIsLandscape = null;
+    let streamBaseAngle = 0;
 
-    // 確認 CDN 腳本是否成功載入
+    let mismatchTimer = null;
+    let recheckTimer = null;
+    let pingInterval = null;
+    let activeDataConn = null;
+
+    // 離屏 Canvas：用來分辨「畫面側躺」與「Android 內嵌上下黑邊」
+    const probeCanvas = document.createElement('canvas');
+    probeCanvas.width = 160;
+    probeCanvas.height = 160;
+    const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+
     if (typeof Peer === 'undefined') {
       statusText.innerText = '錯誤：PeerJS 載入失敗，請檢查網路';
     } else if (typeof QRCode === 'undefined') {
@@ -162,7 +182,6 @@
       }
     });
 
-    // 5 秒連線超時偵測
     const initTimeout = setTimeout(() => {
       if (document.getElementById('qrcode').innerHTML === '') {
         statusText.innerText = '連線伺服器回應逾時，請按 F5 重整或確認網路';
@@ -172,12 +191,11 @@
     peer.on('open', (id) => {
       clearTimeout(initTimeout);
       statusText.innerText = `等待掃描連線 (代碼: ${id.slice(0, 6)})`;
-      
-      // 精準組合 /airplay/sender.html 路徑
-      const basePath = window.location.pathname.endsWith('/') 
-        ? window.location.pathname 
+
+      const basePath = window.location.pathname.endsWith('/')
+        ? window.location.pathname
         : window.location.pathname.replace(/\/[^\/]*$/, '/');
-      const senderUrl = `${window.location.origin}${basePath}sender.html?target=${id}`;https://github.com/dotes-tw/airplay/blob/main/index.html
+      const senderUrl = `${window.location.origin}${basePath}sender.html?target=${id}`;
 
       document.getElementById('qrcode').innerHTML = '';
       new QRCode(document.getElementById('qrcode'), {
@@ -190,6 +208,35 @@
       });
     });
 
+    // 接收來自發送端的方向同步與控制指令
+    peer.on('connection', (conn) => {
+      if (activeDataConn && activeDataConn !== conn) {
+        try { activeDataConn.close(); } catch (e) {}
+      }
+      activeDataConn = conn;
+
+      conn.on('open', () => {
+        clearInterval(pingInterval);
+        pingInterval = setInterval(() => {
+          if (conn.open) conn.send({ type: 'ping' });
+        }, 600);
+      });
+
+      conn.on('data', (data) => {
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'orientation') {
+          handleSenderOrientation(data);
+        } else if (data.type === 'stop') {
+          resetScreen();
+        }
+      });
+
+      conn.on('close', () => {
+        clearInterval(pingInterval);
+      });
+    });
+
+    // 接收視訊串流
     peer.on('call', (call) => {
       statusText.innerText = '正在建立畫面串流...';
       call.answer();
@@ -198,11 +245,9 @@
         setupCard.style.display = 'none';
         videoContainer.style.display = 'block';
         remoteVideo.srcObject = remoteStream;
-        
-        remoteVideo.onloadedmetadata = () => {
-          remoteVideo.play().catch(e => console.error('播放失敗:', e));
-          applyVideoTransform();
-        };
+
+        remoteVideo.play().catch(e => console.error('播放失敗:', e));
+        updateVideoLayout();
       });
 
       call.on('close', resetScreen);
@@ -214,13 +259,214 @@
       statusText.innerText = `連線異常 (${err.type})，請重新整理`;
     });
 
-    function resetScreen() {
-      remoteVideo.srcObject = null;
-      videoContainer.style.display = 'none';
-      setupCard.style.display = 'block';
-      currentRotation = 0;
-      applyVideoTransform();
-      statusText.innerText = '投影已結束，可重新掃碼連線';
+    // 當視訊初始載入或系統動態改變串流解析度時觸發
+    function onVideoDimensionsChanged() {
+      const vidW = remoteVideo.videoWidth;
+      const vidH = remoteVideo.videoHeight;
+      if (!vidW || !vidH) return;
+
+      const streamIsLandscape = vidW > vidH;
+
+      // 若視訊串流本身已動態翻轉直橫比例，代表系統原生已轉正
+      if (lastStreamIsLandscape !== null && streamIsLandscape !== lastStreamIsLandscape) {
+        clearTimeout(mismatchTimer);
+        clearTimeout(recheckTimer);
+        lastStreamIsLandscape = streamIsLandscape;
+        if (senderOrientation) {
+          senderOrientation.isLandscape = streamIsLandscape;
+          streamBaseAngle = senderOrientation.angle;
+        }
+        autoRotation = 0;
+        manualRotation = 0;
+        letterboxZoomMode = 'none';
+        updateVideoLayout();
+        return;
+      }
+
+      lastStreamIsLandscape = streamIsLandscape;
+
+      if (senderOrientation) {
+        if (streamIsLandscape === senderOrientation.isLandscape) {
+          clearTimeout(mismatchTimer);
+          clearTimeout(recheckTimer);
+          streamBaseAngle = senderOrientation.angle;
+          autoRotation = 0;
+          letterboxZoomMode = 'none';
+        } else {
+          streamBaseAngle = streamIsLandscape ? 90 : 0;
+          scheduleMismatchEvaluation();
+        }
+      }
+
+      updateVideoLayout();
+    }
+
+    remoteVideo.addEventListener('loadedmetadata', onVideoDimensionsChanged);
+    remoteVideo.addEventListener('resize', onVideoDimensionsChanged);
+
+    // 處理手機 / iPad 傳來的方向變化
+    function handleSenderOrientation(data) {
+      const changed = !senderOrientation ||
+        senderOrientation.angle !== data.angle ||
+        senderOrientation.isLandscape !== data.isLandscape;
+
+      if (!changed) return;
+
+      senderOrientation = {
+        angle: data.angle,
+        isLandscape: Boolean(data.isLandscape)
+      };
+
+      // 偵測到裝置實際轉向時，重置手動微調，交由自動轉正接手
+      manualRotation = 0;
+      clearTimeout(mismatchTimer);
+      clearTimeout(recheckTimer);
+
+      const vidW = remoteVideo.videoWidth;
+      const vidH = remoteVideo.videoHeight;
+      if (!vidW || !vidH) return;
+
+      const streamIsLandscape = vidW > vidH;
+      if (streamIsLandscape === senderOrientation.isLandscape) {
+        streamBaseAngle = senderOrientation.angle;
+        autoRotation = 0;
+        letterboxZoomMode = 'none';
+        updateVideoLayout();
+      } else {
+        scheduleMismatchEvaluation();
+      }
+    }
+
+    function scheduleMismatchEvaluation() {
+      clearTimeout(mismatchTimer);
+      clearTimeout(recheckTimer);
+      // 稍候 200ms 讓旋轉後的影像幀送達再判斷
+      mismatchTimer = setTimeout(() => {
+        evaluateOrientationMismatch();
+        // 500ms 後二次確認（避免手機旋轉動畫尚未結束）
+        recheckTimer = setTimeout(evaluateOrientationMismatch, 500);
+      }, 200);
+    }
+
+    function evaluateOrientationMismatch() {
+      const vidW = remoteVideo.videoWidth;
+      const vidH = remoteVideo.videoHeight;
+      if (!vidW || !vidH || !senderOrientation) return;
+
+      const streamIsLandscape = vidW > vidH;
+      if (streamIsLandscape === senderOrientation.isLandscape) {
+        autoRotation = 0;
+        letterboxZoomMode = 'none';
+        updateVideoLayout();
+        return;
+      }
+
+      // 分辨是「Android 內嵌黑邊（畫面已正但縮小）」還是「畫面側躺 90°」
+      if (detectBakedLetterbox(remoteVideo)) {
+        autoRotation = 0;
+        letterboxZoomMode = streamIsLandscape
+          ? 'landscape-frame-portrait-content'
+          : 'portrait-frame-landscape-content';
+      } else {
+        letterboxZoomMode = 'none';
+        const base = streamIsLandscape ? (streamBaseAngle || 90) : 0;
+        autoRotation = (base - senderOrientation.angle + 360) % 360;
+      }
+      updateVideoLayout();
+    }
+
+    // 檢測視訊外圍是否為系統填補的純黑邊框
+    function detectBakedLetterbox(video) {
+      try {
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        if (!vw || !vh || video.readyState < 2) return false;
+
+        const W = 160, H = 160;
+        probeCtx.drawImage(video, 0, 0, W, H);
+        const pixels = probeCtx.getImageData(0, 0, W, H).data;
+
+        const ratio = Math.min(vw, vh) / Math.max(vw, vh);
+        const activeFraction = ratio * ratio;
+        const deadMargin = ((1 - activeFraction) / 2) * 0.82;
+        if (deadMargin < 0.08) return false;
+
+        const streamIsLandscape = vw > vh;
+        let outerLit = 0, outerTotal = 0;
+        let innerLit = 0, innerTotal = 0;
+
+        for (let y = 0; y < H; y++) {
+          for (let x = 0; x < W; x++) {
+            const idx = (y * W + x) * 4;
+            const isLit = (pixels[idx] > 18 || pixels[idx + 1] > 18 || pixels[idx + 2] > 18);
+            const pos = streamIsLandscape ? (x / W) : (y / H);
+
+            if (pos < deadMargin || pos > (1 - deadMargin)) {
+              outerTotal++;
+              if (isLit) outerLit++;
+            } else if (pos > 0.35 && pos < 0.65) {
+              innerTotal++;
+              if (isLit) innerLit++;
+            }
+          }
+        }
+
+        if (!outerTotal || !innerTotal) return false;
+        return (outerLit / outerTotal) < 0.002 && (innerLit / innerTotal) > 0.03;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    // 核心排版計算：依據瀏覽器當前視窗大小、旋轉角度與影片比例即時滿版縮放
+    function updateVideoLayout() {
+      if (videoContainer.style.display === 'none') return;
+
+      const vw = videoContainer.clientWidth || window.innerWidth;
+      const vh = videoContainer.clientHeight || window.innerHeight;
+      const vidW = remoteVideo.videoWidth || vw;
+      const vidH = remoteVideo.videoHeight || vh;
+
+      if (!vw || !vh || !vidW || !vidH) return;
+
+      const totalRotation = (autoRotation + manualRotation) % 360;
+      const isRotated90 = (totalRotation === 90 || totalRotation === 270);
+
+      let activeW = vidW;
+      let activeH = vidH;
+
+      if (!isRotated90 && letterboxZoomMode === 'portrait-frame-landscape-content' && vidW < vidH) {
+        activeW = vidW;
+        activeH = (vidW * vidW) / vidH;
+      } else if (!isRotated90 && letterboxZoomMode === 'landscape-frame-portrait-content' && vidW > vidH) {
+        activeW = (vidH * vidH) / vidW;
+        activeH = vidH;
+      }
+
+      const displayW = isRotated90 ? activeH : activeW;
+      const displayH = isRotated90 ? activeW : activeH;
+
+      const scaleX = vw / displayW;
+      const scaleY = vh / displayH;
+      const scale = (fillMode === 'cover')
+        ? Math.max(scaleX, scaleY)
+        : Math.min(scaleX, scaleY);
+
+      remoteVideo.style.width = `${Math.round(vidW * scale)}px`;
+      remoteVideo.style.height = `${Math.round(vidH * scale)}px`;
+      remoteVideo.style.transform = `translate(-50%, -50%) rotate(${totalRotation}deg)`;
+    }
+
+    function rotateVideoManual() {
+      letterboxZoomMode = 'none';
+      manualRotation = (manualRotation + 90) % 360;
+      updateVideoLayout();
+    }
+
+    function toggleFillMode() {
+      fillMode = (fillMode === 'contain') ? 'cover' : 'contain';
+      fitBtn.innerText = (fillMode === 'contain') ? '⤢ 比例：等比' : '⤡ 比例：鋪滿';
+      updateVideoLayout();
     }
 
     function toggleFullScreen() {
@@ -231,26 +477,41 @@
       }
     }
 
-    function rotateVideo() {
-      currentRotation = (currentRotation + 90) % 360;
-      applyVideoTransform();
+    function resetScreen() {
+      clearTimeout(mismatchTimer);
+      clearTimeout(recheckTimer);
+      clearInterval(pingInterval);
+
+      remoteVideo.srcObject = null;
+      videoContainer.style.display = 'none';
+      setupCard.style.display = 'block';
+
+      autoRotation = 0;
+      manualRotation = 0;
+      letterboxZoomMode = 'none';
+      senderOrientation = null;
+      lastStreamIsLandscape = null;
+      streamBaseAngle = 0;
+
+      statusText.innerText = '投影已結束，可重新掃碼連線';
     }
 
-    function applyVideoTransform() {
-      if (currentRotation === 90 || currentRotation === 270) {
-        // 旋轉 90° 或 270° 時，交換寬高讓橫式畫面滿版撐滿大螢幕
-        remoteVideo.style.width = '100vh';
-        remoteVideo.style.height = '100vw';
-        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
-      } else {
-        // 0° 或 180° 維持正常寬高
-        remoteVideo.style.width = '100vw';
-        remoteVideo.style.height = '100vh';
-        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
-      }
+    // 監聽瀏覽器視窗縮放、分割視窗、Ctrl+/- 縮放與全螢幕切換
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(updateVideoLayout).observe(videoContainer);
     }
+    window.addEventListener('resize', updateVideoLayout);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', updateVideoLayout);
+    }
+    document.addEventListener('fullscreenchange', updateVideoLayout);
 
-    window.addEventListener('resize', applyVideoTransform);
+    // 鍵盤快捷鍵支援 (R: 旋轉, M: 切換等比/鋪滿, F: 全螢幕)
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'r' || e.key === 'R') rotateVideoManual();
+      if (e.key === 'm' || e.key === 'M') toggleFillMode();
+      if (e.key === 'f' || e.key === 'F') toggleFullScreen();
+    });
   </script>
 </body>
 </html>
