@@ -183,3 +183,55 @@
         
         remoteVideo.onloadedmetadata = () => {
           remoteVideo.play().catch(e => console.error('播放失敗:', e));
+          applyVideoTransform();
+        };
+      });
+
+      call.on('close', resetScreen);
+      call.on('error', resetScreen);
+    });
+
+    peer.on('error', (err) => {
+      statusText.innerText = `連線異常 (${err.type})，請重新整理`;
+    });
+
+    function resetScreen() {
+      remoteVideo.srcObject = null;
+      videoContainer.style.display = 'none';
+      setupCard.style.display = 'block';
+      currentRotation = 0;
+      applyVideoTransform();
+      statusText.innerText = '投影已結束，可重新掃碼連線';
+    }
+
+    function toggleFullScreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen().catch(() => {});
+      } else {
+        document.exitFullscreen();
+      }
+    }
+
+    function rotateVideo() {
+      currentRotation = (currentRotation + 90) % 360;
+      applyVideoTransform();
+    }
+
+    function applyVideoTransform() {
+      if (currentRotation === 90 || currentRotation === 270) {
+        // 旋轉 90° 或 270° 時，交換寬高讓橫式畫面滿版撐滿大螢幕
+        remoteVideo.style.width = '100vh';
+        remoteVideo.style.height = '100vw';
+        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
+      } else {
+        // 0° 或 180° 維持正常寬高
+        remoteVideo.style.width = '100vw';
+        remoteVideo.style.height = '100vh';
+        remoteVideo.style.transform = `translate(-50%, -50%) rotate(${currentRotation}deg)`;
+      }
+    }
+
+    window.addEventListener('resize', applyVideoTransform);
+  </script>
+</body>
+</html>
