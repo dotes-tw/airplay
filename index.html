@@ -66,11 +66,13 @@
       height: 100vh;
       background: #000;
       position: relative;
+      overflow: hidden;
     }
     video {
       width: 100%;
       height: 100%;
       object-fit: contain;
+      transition: transform 0.25s ease;
     }
 
     /* 懸浮控制列 */
@@ -106,6 +108,7 @@
 <body>
 
   <div class="controls">
+    <button class="btn" onclick="rotateVideo()">↻ 旋轉 90°</button>
     <button class="btn" onclick="toggleFullScreen()">⛶ 切換全螢幕</button>
   </div>
 
@@ -125,7 +128,6 @@
 
   <!-- 畫面播放區 -->
   <div id="video-container">
-    <!-- 加上 muted 避免瀏覽器自動播放政策阻擋導致黑畫面 -->
     <video id="remote-video" autoplay playsinline muted></video>
   </div>
 
@@ -134,6 +136,8 @@
     const videoContainer = document.getElementById('video-container');
     const remoteVideo = document.getElementById('remote-video');
     const statusText = document.getElementById('status-text');
+
+    let currentRotation = 0;
 
     const peer = new Peer({
       config: {
@@ -173,9 +177,9 @@
         videoContainer.style.display = 'block';
         remoteVideo.srcObject = remoteStream;
         
-        // 確保視訊載入元資料後強制播放
         remoteVideo.onloadedmetadata = () => {
           remoteVideo.play().catch(e => console.error('播放失敗:', e));
+          applyVideoTransform();
         };
       });
 
@@ -191,6 +195,8 @@
       remoteVideo.srcObject = null;
       videoContainer.style.display = 'none';
       setupCard.style.display = 'block';
+      currentRotation = 0;
+      applyVideoTransform();
       statusText.innerText = '投影已結束，可重新掃碼連線';
     }
 
@@ -201,6 +207,25 @@
         document.exitFullscreen();
       }
     }
+
+    function rotateVideo() {
+      currentRotation = (currentRotation + 90) % 360;
+      applyVideoTransform();
+    }
+
+    function applyVideoTransform() {
+      if (currentRotation === 90 || currentRotation === 270) {
+        const scale = Math.min(
+          window.innerWidth / window.innerHeight,
+          window.innerHeight / window.innerWidth
+        );
+        remoteVideo.style.transform = `rotate(${currentRotation}deg) scale(${scale})`;
+      } else {
+        remoteVideo.style.transform = `rotate(${currentRotation}deg) scale(1)`;
+      }
+    }
+
+    window.addEventListener('resize', applyVideoTransform);
   </script>
 </body>
 </html>
