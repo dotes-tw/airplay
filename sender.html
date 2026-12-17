@@ -141,11 +141,9 @@
       }
 
       try {
-        // 限制最大 1080p / 30fps 並關閉音訊軌道，確保 iPadOS Safari 硬體編碼相容性
+        // 解除 width / height 鎖定，讓裝置直式、橫式自由切換
         localStream = await navigator.mediaDevices.getDisplayMedia({
           video: {
-            width: { ideal: 1920, max: 1920 },
-            height: { ideal: 1080, max: 1080 },
             frameRate: { ideal: 30, max: 30 }
           },
           audio: false
